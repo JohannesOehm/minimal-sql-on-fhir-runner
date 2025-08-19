@@ -1,0 +1,54 @@
+
+/** based on kotlinx.serialization **/
+class JsonArrayStorage(ctx: FhirContext) : Storage {
+    private val jsonParser = ctx.newJsonParser() // needed for json storage
+    val array = mutableListOf<KJsonObject>()
+
+    init {
+
+    }
+
+    override fun supportsArrays() = Validator.TrueFalseOrUnknown.TRUE
+
+    override fun supportsComplexTypes() = Validator.TrueFalseOrUnknown.TRUE
+
+    override fun createStore(name: String?, columns: List<Column?>?): Store {
+        println("Create store '$name' ($columns)")
+        array.clear()
+        return object : Store(name) {}
+    }
+
+    override fun addRow(store: Store, cells: List<Cell>) {
+        val map = cells.associate {
+            val col = it.column; it.column.name to
+                it.values.map {
+                    when (col.kind) {
+                        ColumnKind.String -> JsonPrimitive(it.valueString)
+                        ColumnKind.DateTime -> JsonPrimitive(DateTimeFormatter.ISO_INSTANT.format(it.valueDate.toInstant()))
+                        ColumnKind.Integer -> JsonPrimitive(it.valueInt)
+                        ColumnKind.Decimal -> JsonPrimitive(it.valueDecimal)
+                        ColumnKind.Binary -> JsonPrimitive(
+                            java.util.Base64.getEncoder().encodeToString(it.valueBinary)
+                        )
+
+                        ColumnKind.Time -> JsonPrimitive(it.valueDate.toLocalTime().toString())
+                        ColumnKind.Boolean -> JsonPrimitive(it.valueBoolean)
+                        ColumnKind.Complex -> Json.decodeFromString<JsonElement>((jsonParser.encodeToString(it.valueComplex)))
+                        ColumnKind.Null -> JsonNull
+                    }
+                }.let { if (col.isColl) JsonArray(it) else it.singleOrNull() ?: JsonNull } //isColl = isCollection
+        }
+        array.add(KJsonObject(map))
+    }
+
+    override fun finish(store: Store) {
+        println("store = [${store}]")
+        println(Json { prettyPrint = true }.encodeToString(array))
+    }
+
+    override fun needsName() = Validator.TrueFalseOrUnknown.FALSE
+
+    override fun getKeyForSourceResource(res: Base) = "${res.fhirType()}/${res.idBase}"
+
+    override fun getKeyForTargetResource(res: Base) = "${res.fhirType()}/${res.idBase}"
+}
